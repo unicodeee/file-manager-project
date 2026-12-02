@@ -4,6 +4,7 @@
 #include <string.h>
 #include <ctype.h>
 #include <stdio.h>
+#include <limits.h>
 
 bool buildList(void)
 {
@@ -310,9 +311,109 @@ bool readFile(size_t byte_count)
 
 bool writeFile(size_t byte_count, const char *data)
 {
-    (void)byte_count;
-    (void)data;
-    return false; /* TODO(Member 2): implement WRITE and sector allocation. */
+    if(!open_file.is_open || (open_file.mode != 'O' && open_file.mode != 'U')){
+	puts("Error: File must be open in O or U mode.");
+        return false;
+    }
+
+    if(data == NULL || byte_count > strlen(data)){
+	puts("Error: Not enough data provided.");
+        return false;
+    }
+
+    DirectoryEntry *entry = &sector[open_file.directory_sector].directory.dir[open_file.entry_index];
+
+    if(entry->type != TYPE_USER_FILE || open_file.position < 0 || open_file.position > entry->size ||
+       byte_count > (size_t)SHRT_MAX - (size_t)open_file.position){
+	puts("Error: Invalid file information or file size.");
+	return false;
+    }
+
+    if(byte_count == 0){
+	return true;
+    }
+
+    size_t end_position = (size_t)open_file.position + byte_count;
+
+    size_t old_sector_count = entry->size == 0 ? 0 : ((size_t)entry->size + DATA_SIZE - 1) / DATA_SIZE;
+
+    size_t required_sector_count = (end_position + DATA_SIZE - 1) / DATA_SIZE;
+
+    int data_sectors[NUM_SECTORS];
+    int sector_count = 0;
+    int current_sector = entry->size == 0 ? 0 : entry->link;
+
+    bool visited[NUM_SECTORS] = {false};
+
+    while(current_sector != 0 && current_sector != -1){
+	if(current_sector < 1 || current_sector >= NUM_SECTORS || visited[current_sector] || sector_count >=
+           NUM_SECTORS){
+		puts("Error: Invalid existing data chain.");
+		return false;
+	}
+	visited[current_sector] = true;
+	data_sectors[sector_count++] = current_sector;
+
+	current_sector = sector[current_sector].data.frwdf;
+    }
+
+    if((size_t)sector_count != old_sector_count){
+	puts("Error: Data chain does not match file size.");
+	return false;
+    }
+
+    int new_sectors[NUM_SECTORS];
+    int new_sector_count = 0;
+
+    while((size_t)(sector_count + new_sector_count) < required_sector_count){
+	int new_sector = allocateSector();
+
+	if(new_sector == -1){
+		for(int i=0; i < new_sector_count; i++){
+			releaseSector(new_sectors[i]);
+		}
+		puts("Error: Not enough free sectors.");
+ 		return false;
+	}
+	new_sectors[new_sector_count++] = new_sector;
+    }
+
+    for(int i=0; i < new_sector_count; i++){
+	data_sectors[sector_count + i] = new_sectors[i];
+    }
+
+    int total_sectors = sector_count + new_sector_count;
+
+    for(int i=0; i < total_sectors; i++){
+	sector[data_sectors[i]].data.backf = (i == 0) ? -1 : data_sectors[i-1];
+	sector[data_sectors[i]].data.frwdf = (i == total_sectors - 1) ? -1 : data_sectors[i+1];
+    }
+
+    entry->link = data_sectors[0];
+
+    size_t copied = 0;
+    size_t current_position = (size_t)open_file.position;
+
+    while(copied < byte_count){
+	size_t sector_index = current_position / DATA_SIZE;
+	size_t position_in_sector = current_position % DATA_SIZE;
+
+	size_t available = DATA_SIZE - position_in_sector;
+	size_t remaining = byte_count - copied;
+ 	size_t amount = available < remaining ? available : remaining;
+
+	memcpy(sector[data_sectors[sector_index]].data.userdata+position_in_sector,data+copied,amount);
+	copied += amount;
+	current_position += amount;
+    }
+    
+    if(end_position > (size_t)entry->size){
+	entry->size = (short)end_position;
+    }
+
+    open_file.position += (int)byte_count;
+
+    return true;
 }
 
 bool seekFile(size_t position)
