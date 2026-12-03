@@ -418,6 +418,30 @@ bool writeFile(size_t byte_count, const char *data)
 
 bool seekFile(size_t position)
 {
-    (void)position;
-    return false; /* TODO(Member 2): implement SEEK. */
+    if(!open_file.is_open){
+	puts("Error: No file is currently open.");
+	return false;
+    }
+
+    if(open_file.directory_sector < 0 || open_file.directory_sector >= NUM_SECTORS || open_file.entry_index
+       < 0 || open_file.entry_index >= NUM_DIRECTORY_ENTRIES){
+	puts("Error: Invalid open-file location.");
+	return false;
+    }
+
+    DirectoryEntry *entry = &sector[open_file.directory_sector].directory.dir[open_file.entry_index];
+
+    if(entry->type != TYPE_USER_FILE){
+	puts("Error: Open file is invalid.");
+   	return false;
+    }
+
+    if(position > (size_t)entry->size){
+	puts("Error: Position is outside the file boundaries.");
+	return false;
+    }
+
+    open_file.position = position;
+
+    return true;
 }
