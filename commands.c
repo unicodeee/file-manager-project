@@ -1,3 +1,5 @@
+#define _POSIX_C_SOURCE 200809L /* for isatty() and fileno() */
+
 #include "filesystem.h"
 
 #include <ctype.h>
@@ -6,12 +8,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #define COMMAND_BUFFER_SIZE 1024
 #define MAX_TOKENS 16
 
 typedef enum {
-    CMD_UNKNOWN,
     CMD_CREATE,
     CMD_DELETE,
     CMD_OPEN,
@@ -22,8 +24,7 @@ typedef enum {
     CMD_DIR,
     CMD_CD,
     CMD_ROOT,
-    CMD_EXIT,
-    CMD_LIST,
+    CMD_EXIT
 } CommandId;
 
 typedef struct {
@@ -41,9 +42,9 @@ static const CommandInfo COMMANDS[] = {
     {"write", CMD_WRITE, "write <bytes> <data>"},
     {"seek", CMD_SEEK, "seek <position>"},
     {"dir", CMD_DIR, "dir"},
-    {"cd", CMD_CD, "cd <name>"},
+    {"ls", CMD_DIR, "ls"}, /* alias for dir */
+    {"cd", CMD_CD, "cd <name|..>"},
     {"root", CMD_ROOT, "root"},
-    {"ls", CMD_LIST, "list"},
     {"exit", CMD_EXIT, "exit"},
 };
 
@@ -150,10 +151,111 @@ static bool parseCount(const char *text, const char *what, size_t *count)
 }
 
 /*
+ * Validates WRITE arguments and calls writeFile. The data may be wrapped in
+ * double quotes so that leading or trailing spaces are visible; the quotes
+ * are not written. The byte count must be at least 1 and must equal the
+ * length of the data.
+ */
+static void handleWrite(const char *count_text, char *data)
+{
+    size_t count = 0;
+    size_t length = strlen(data);
+
+    if (!parseCount(count_text, "byte count", &count)) {
+        return;
+    }
+    if (count == 0) {
+        puts("Error: byte count must be greater than 0");
+        return;
+    }
+
+    if (length >= 2 && data[0] == '"' && data[length - 1] == '"') {
+        data[length - 1] = '\0';
+        ++data;
+        length -= 2;
+    }
+
+    if (length != count) {
+        printf("Error: byte count %zu does not match data length %zu\n",
+               count, length);
+        return;
+    }
+
+    writeFile(count, data);
+}
+
+/*
+ * Parses a WRITE command from a raw input line so spaces in the data are
+ * kept. Expected form: write <bytes> <data>. Exactly one space or tab
+ * separates the byte count from the data; everything after it is data.
+ */
+static void parseWriteLine(char *line)
+{
+    char *p = line;
+    char *count_text;
+
+    while (*p == ' ' || *p == '\t') {
+        ++p;
+    }
+    p += strlen("write"); /* the caller already identified the command */
+
+    while (*p == ' ' || *p == '\t') {
+        ++p;
+    }
+    count_text = p;
+    while (*p != '\0' && *p != ' ' && *p != '\t') {
+        ++p;
+    }
+    if (count_text == p || *p == '\0' || p[1] == '\0') {
+        puts("Error: usage: write <bytes> <data>");
+        return;
+    }
+
+    *p = '\0';
+    handleWrite(count_text, p + 1);
+}
+
+/*
+ * WRITE in command-line mode. The shell has already split the arguments, so
+ * quoted data arrives as one argument. Unquoted data with spaces arrives as
+ * several arguments; those are joined back together with single spaces.
+ */
+static void parseWriteArgs(int argc, char *argv[])
+{
+    char data[COMMAND_BUFFER_SIZE];
+    size_t used = 0;
+
+    if (argc < 3) {
+        puts("Error: usage: write <bytes> <data>");
+        return;
+    }
+
+    data[0] = '\0';
+    for (int i = 2; i < argc; ++i) {
+        const size_t piece = strlen(argv[i]);
+        const size_t needed = piece + (i > 2 ? 1 : 0);
+
+        if (used + needed >= sizeof(data)) {
+            printf("Error: data longer than %zu characters\n",
+                   sizeof(data) - 1);
+            return;
+        }
+        if (i > 2) {
+            data[used++] = ' ';
+        }
+        memcpy(data + used, argv[i], piece + 1);
+        used += piece;
+    }
+
+    handleWrite(argv[1], data);
+}
+
+/*
  * Runs one tokenized command. argv[0] is the command word. Returns false
  * only when the command is EXIT; parse errors print one "Error:" line and
  * return true so the session continues. Errors from the directory and
- * storage modules are reported by those modules.
+ * storage modules are reported by those modules. WRITE is handled by the
+ * callers because its data must keep its spaces.
  */
 static bool executeCommand(int argc, char *argv[])
 {
@@ -173,14 +275,6 @@ static bool executeCommand(int argc, char *argv[])
     }
 
     switch (command->id) {
-
-    case CMD_LIST:
-        if (argc != 1) {
-            printUsage(command);
-        } 
-        listDirectoryChain();
-        break;
-
     case CMD_CREATE:
         if (argc != 3) {
             printUsage(command);
@@ -228,8 +322,7 @@ static bool executeCommand(int argc, char *argv[])
         break;
 
     case CMD_WRITE:
-        /* TODO(Member 3): parse WRITE while preserving spaces in the data. */
-        puts("Error: write is not implemented yet");
+        parseWriteArgs(argc, argv);
         break;
 
     case CMD_SEEK:
@@ -251,8 +344,8 @@ static bool executeCommand(int argc, char *argv[])
     case CMD_CD:
         if (argc != 2) {
             printUsage(command);
-        } else if (parseName(argv[1], &name)) {
-            changeDirectory(name);
+        } else if (strcmp(argv[1], "..") == 0 || parseName(argv[1], &name)) {
+            changeDirectory(argv[1]);
         }
         break;
 
@@ -270,9 +363,6 @@ static bool executeCommand(int argc, char *argv[])
             return true;
         }
         return false;
-
-    case CMD_UNKNOWN:
-        break;
     }
 
     return true;
@@ -305,6 +395,27 @@ static int tokenize(char *line, char *tokens[], int max_tokens)
     }
 }
 
+/* True if the first word of the line is "write" (any case). */
+static bool isWriteLine(const char *line)
+{
+    char word[8];
+    size_t length = 0;
+
+    while (*line == ' ' || *line == '\t') {
+        ++line;
+    }
+    while (line[length] != '\0' && line[length] != ' ' &&
+           line[length] != '\t' && length < sizeof(word) - 1) {
+        word[length] = line[length];
+        ++length;
+    }
+    word[length] = '\0';
+
+    return (line[length] == '\0' || line[length] == ' ' ||
+            line[length] == '\t') &&
+           commandEquals(word, "write");
+}
+
 bool runCommandArgs(int argc, char *argv[])
 {
     return executeCommand(argc, argv);
@@ -314,6 +425,9 @@ void runCommandLoop(void)
 {
     char input[COMMAND_BUFFER_SIZE];
     char *tokens[MAX_TOKENS];
+    /* When input is piped from a file, echo each command so the output
+       reads like an interactive session. */
+    const bool echo = !isatty(fileno(stdin));
 
     for (;;) {
         int count;
@@ -331,12 +445,23 @@ void runCommandLoop(void)
             int c;
             while ((c = getchar()) != '\n' && c != EOF) {
             }
+            if (echo) {
+                putchar('\n');
+            }
             printf("Error: command longer than %d characters\n",
                    COMMAND_BUFFER_SIZE - 2);
             continue;
         }
 
         input[strcspn(input, "\r\n")] = '\0';
+        if (echo) {
+            puts(input);
+        }
+
+        if (isWriteLine(input)) {
+            parseWriteLine(input);
+            continue;
+        }
 
         count = tokenize(input, tokens, MAX_TOKENS);
         if (count < 0) {

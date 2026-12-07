@@ -1,0 +1,4 @@
+# Keep Linux line endings for files that run on Linux, even on Windows
+# checkouts, so bash and make do not fail on \r characters.
+*.sh     text eol=lf
+Makefile text eol=lf

@@ -1,0 +1,35 @@
+dir
+create d DOCS
+create u NOTES
+create u NOTES
+dir
+open o NOTES
+write 11 HELLO WORLD
+write 6 " AGAIN"
+close
+open i NOTES
+read 17
+seek 6
+read 5
+close
+open i DOCS
+cd DOCS
+create u REPORT
+create d DRAFTS
+dir
+cd DRAFTS
+create u V1
+dir
+cd ..
+root
+dir
+delete DOCS
+delete NOTES
+dir
+foo
+create x BAD
+create u TOOLONGNAME
+open r NOTES
+read abc
+write 5 HI
+exit
