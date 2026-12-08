@@ -212,8 +212,8 @@ void closeFile(void)
 
 bool readFile(size_t byte_count)
 {
-    if(!open_file.is_open || open_file.mode != 'R'){
-	printf("Error: File must be open in read mode.\n");
+    if(!open_file.is_open || (open_file.mode != 'I' && open_file.mode != 'U')){
+	printf("Error: File must be open in I or U mode.\n");
 	return false;
     }
    
@@ -287,7 +287,7 @@ bool readFile(size_t byte_count)
 	size_t available = DATA_SIZE - position_in_sector;
 	size_t needed = bytes_to_read - copied;
 
-	size_t amount = available = available < needed ? available : needed;
+	size_t amount = available < needed ? available : needed;
 
 	memcpy(buffer+copied, sector[current].data.userdata+position_in_sector, amount);
 
