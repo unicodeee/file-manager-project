@@ -15,9 +15,9 @@ make
 ./project create u A
 ```
 
-Use `make clean` to remove generated files. The current program is a compiling
-scaffold: initialization and free-list basics work, while unfinished operations
-are marked with `TODO(Member N)` comments.
+Use `make clean` to remove generated files. Unfinished operations are marked
+with `TODO(Member N)` comments. See [Testing and demo](#testing-and-demo) for
+the test suite and a sample session.
 
 ## Command convention
 
@@ -44,15 +44,32 @@ same in-memory file system remains available for additional commands. Running
 | Read bytes | `./project read 100` |
 | Write bytes | `./project write 5 HELLO` |
 | Seek | `./project seek 600` |
-| List the current directory | `./project dir` |
-| Change directory | `./project cd DOCS` |
+| List the current directory | `./project dir` (or `ls`) |
+| Change directory | `./project cd DOCS`, or `./project cd ..` for the parent |
 | Return to root | `./project root` |
 | Exit | `./project exit` |
 
 Inside the interactive prompt, use the same convention without the
-`./project` prefix, for example `create u A`. Names remain limited to eight
-characters. When writing data that contains spaces, quote it in command-line
-mode, for example `./project write 6 " WORLD"`.
+`./project` prefix, for example `create u A`.
+
+### Input rules
+
+- Command words, types (`u`/`d`), and modes (`i`/`o`/`u`) are not case
+  sensitive. Types and modes are passed to the modules in uppercase.
+- Names are 1 to 8 characters with no spaces.
+- Byte counts for `read` and `write` must be whole numbers greater than 0.
+  Positions for `seek` must be whole numbers, 0 or greater.
+- `write <bytes> <data>`: everything after the single space that follows the
+  byte count is data, so spaces are kept (`write 11 HELLO WORLD`). Wrap the
+  data in double quotes to make leading or trailing spaces visible
+  (`write 6 " WORLD"`); the quotes are not written. The byte count must equal
+  the length of the data.
+- In command-line mode, quote data that contains spaces, for example
+  `./project write 6 " WORLD"`.
+- Input lines are limited to 1022 characters.
+- Every invalid command prints one line that starts with `Error:`, such as
+  `Error: unknown command 'foo'` or `Error: usage: open <i|o|u> <name>`, and
+  the program keeps running.
 
 ## Project files
 
@@ -128,11 +145,11 @@ date changes, update it here so everyone sees the same plan.
 | --- | --- | --- |
 | ✅ | Implement the `fgets` command loop and command identification | 2026-11-18 |
 | ✅ | Parse names, modes, byte counts, and all non-`WRITE` command arguments | 2026-11-19 |
-| ❌ | Parse `WRITE` while preserving spaces and validating the byte count | 2026-11-20 |
-| ❌ | Validate input and add consistent, meaningful error messages | 2026-11-21 |
-| ❌ | Connect every command to the directory and storage modules | 2026-11-23 |
-| ❌ | Test invalid commands, duplicates, bad modes, full disk, and boundary cases | 2026-11-24 |
-| ❌ | Prepare final documentation, sample input/output, and demonstration | 2026-11-25 |
+| ✅ | Parse `WRITE` while preserving spaces and validating the byte count | 2026-11-20 |
+| ✅ | Validate input and add consistent, meaningful error messages | 2026-11-21 |
+| ✅ | Connect every command to the directory and storage modules | 2026-11-23 |
+| 🚧 | Test invalid commands, duplicates, bad modes, full disk, and boundary cases | 2026-11-24 |
+| 🚧 | Prepare final documentation, sample input/output, and demonstration | 2026-11-25 |
 
 ## Integration checkpoints
 
@@ -149,6 +166,37 @@ Required end-to-end cases include nested directories, files larger than 504
 bytes, cross-sector reads, append and seek, deleted-sector reuse, more than 25
 directory entries, duplicate names, nonempty-directory deletion, invalid modes,
 disk exhaustion, and attempts to open a directory as a file.
+
+## Testing and demo
+
+Run the end-to-end tests on Linux or WSL:
+
+```sh
+make
+bash tests/run_tests.sh
+```
+
+Each test starts a fresh `./project`, pipes in commands, and checks the
+output. Tests are grouped by the module they depend on (command parser,
+directories, files, delete), so a failure shows whose code to look at. The
+suite covers every required case listed above plus invalid input. The file
+tests expect `read` to print the bytes it read.
+
+For a demonstration, pipe the demo script into the program. When input comes
+from a file, each command is echoed after the prompt, so the output reads like
+a live session:
+
+```sh
+./project < tests/demo.txt
+```
+
+To save a fresh sample of the input and output after changes, run:
+
+```sh
+bash tests/make_sample.sh
+```
+
+This writes `tests/sample_output.txt`.
 
 ## Git workflow
 
