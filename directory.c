@@ -148,8 +148,58 @@ bool createObject(char type, const char *name, int this_directory)
 
 bool deleteObject(const char *name)
 {
-    (void)name;
-    return false; /* TODO(Members 1 and 2): coordinate entry and sector cleanup. */
+    if(name == NULL || name[0] == '\0'){
+	puts("Error: Invalid name.");
+	return false;
+    }
+
+    int directory_sector = -1;
+    int entry_index = -1;
+    
+    if(!findEntry(CURRENT_DIRECTORY, name, &directory_sector, &entry_index)){
+	puts("Error: File or directory not found.");
+	return false;
+    }
+
+    DirectoryEntry *entry =  &sector[directory_sector].directory.dir[entry_index];
+
+    if(open_file.is_open && open_file.directory_sector == directory_sector && open_file.entry_index == entry_index){
+	puts("Error: Cannot delete an open file.");
+	return false;
+    }
+
+    if(entry->type == TYPE_USER_FILE){
+	if(entry->link != 0 && entry->link != -1){
+		if(!releaseFileChain(entry->link)){
+			puts("Error: Unable to release file sectors.");
+			return false;
+		}
+	}
+    }else if(entry->type == TYPE_DIRECTORY){
+	if(entry->link == CURRENT_DIRECTORY){
+		puts("Error: Cannot delete the current directory.");
+		return false;
+	}
+	if(entry->link <= 0 || entry->link >= NUM_SECTORS){
+		puts("Error: Invalid directory link.");
+		return false;
+	}
+	if(!releaseDirectoryChain(entry->link)){
+		puts("Error: Directory is not empty or cannot be released.");
+		return false;
+	}
+    }else{
+	puts("Error: Invalid directory entry");
+	return false;
+    }
+
+    memset(entry, 0, sizeof(*entry));
+    entry->type = TYPE_FREE;
+    entry->link = -1;
+
+    printf("Deleted '%s'.\n", name);
+
+    return true;    
 }
 
 void listDirectory(int directory)
